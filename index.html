@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Christmas Miracle</title>
+    <style>
+        /* 沉浸式黑色背景，防止光污染 */
+        body { margin: 0; overflow: hidden; background-color: #000; touch-action: none; -webkit-user-select: none; }
+        #input-video { position: absolute; width: 1px; height: 1px; opacity: 0; }
+        
+        /* 电影级 UI 设计 */
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            pointer-events: none; z-index: 999;
+            background: radial-gradient(circle, rgba(0,0,0,0) 0%, rgba(0,0,0,0.8) 100%);
+            transition: opacity 0.8s ease-out;
+        }
+        #loading-text {
+            color: rgba(255, 255, 255, 0.9); font-family: 'PingFang SC', sans-serif; 
+            font-size: 14px; letter-spacing: 3px; font-weight: 300;
+            text-shadow: 0 0 15px rgba(255,255,255,0.6); margin-bottom: 20px;
+            text-transform: uppercase;
+        }
+        #loader {
+            width: 50px; height: 50px; border: 2px solid rgba(255,255,255,0.1);
+            border-top: 2px solid #fff; border-radius: 50%;
+            animation: spin 1s linear infinite; box-shadow: 0 0 15px rgba(255,255,255,0.2);
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+    <script src="https://cdn.bootcdn.net/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+</head>
+<body>
+    <div id="ui-layer">
+        <div id="loader"></div>
+        <br>
+        <div id="loading-text">正在编织星光...</div>
+    </div>
+    <video id="input-video" playsinline webkit-playsinline></video>
+
+    <script>
+        // ==========================================
+        // 💎 【高级配置区】在此填入照片 Base64 💎
+        // ==========================================
+        const album = [
+            // 第一张 (示例，请替换)
+            "https://s41.ax1x.com/2025/12/25/pZJE69H.png",
+            
+            // 第二张 (把你的代码粘贴到这里，记得加引号和逗号)
+            
+        ];
+
+        // --- 1. 高级渲染引擎初始化 ---
+        const scene = new THREE.Scene();
+        // 添加迷雾，增加深邃的空间感，不再是死黑的背景
+        scene.fog = new THREE.FogExp2(0x050505, 0.0004);
+
+        const isMobile = window.innerWidth < window.innerHeight;
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 5000);
+        // 手机端特殊视角调校
+        camera.position.set(0, isMobile?50:0, isMobile?1500:900);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)); // 性能平衡
+        // 开启输出编码，让颜色更鲜艳
+        renderer.outputEncoding = THREE.sRGBEncoding;
+        document.body.appendChild(renderer.domElement);
+
+        // --- 2. 程序化生成“光晕”材质 (无需加载图片) ---
+        // 这是高级效果的核心：用代码画一个发光的球，而不是用图片
+        function createGlowTexture() {
+            const cvs = document.createElement('canvas'); cvs.width = 64; cvs.height = 64;
+            const ctx = cvs.getContext('2d');
+            const grad = ctx.createRadialGradient(32,32,0,32,32,32);
+            grad.addColorStop(0, 'rgba(255,255,255,1)'); // 中心极亮
+            grad.addColorStop(0.3, 'rgba(255,255,255,0.5)'); // 中间柔和
+            grad.addColorStop(1, 'rgba(0,0,0,0)'); // 边缘透明
+            ctx.fillStyle = grad; ctx.fillRect(0,0,64,64);
+            const tex = new THREE.CanvasTexture(cvs);
+            tex.needsUpdate = true;
+            return tex;
+        }
+
+        const particleCount = 14000; // 粒子总数
+        const geo = new THREE.BufferGeometry();
+        const positions = new Float32Array(particleCount * 3);
+        const colors = new Float32Array(particleCount * 3);
+        const sizes = new Float32Array(particleCount);
+
+        const targets = { tree: new Float32Array(particleCount*3), explode: new Float32Array(particleCount*3), photos: [] };
+        
+        // --- 3. 圣诞树算法 (分层+随机扰动) ---
+        const cGreen = new THREE.Color(0x00ff66);
+        const cBlue = new THREE.Color(0x0088ff);
+        const cGold = new THREE.Color(0xffaa00);
+        const cRed = new THREE.Color(0xff0044);
+
+        for (let i = 0; i < particleCount; i++) {
+            const i3 = i * 3;
+            let x, y, z, r, g, b, s;
+
+            // 树顶之星 (高亮区)
+            if (i < 350) {
+                const ang = Math.random() * Math.PI * 2;
+                const rad = Math.random() * 20;
+                x = rad * Math.cos(ang);
+                y = 400 + Math.random() * 20;
+                z = rad * Math.sin(ang);
+                r=1; g=0.95; b=0.6; s=isMobile?16:10; // 星星很大
+            } else {
+                // 树身 (螺旋圆锥)
+                const h = 800; 
+                const p = Math.pow(Math.random(), 0.7); // 密度偏下
+                y = -400 + p * h;
+                const maxR = 280 * (1 - p);
+                const rad = Math.sqrt(Math.random()) * maxR; 
+                // 加入 Perlin Noise 般的随机扰动，让树看起来自然，不僵硬
+                const noise = (Math.random()-0.5) * 15;
+                const ang = i * 2.399 + noise*0.02; 
+                
+                x = Math.cos(ang) * rad + noise;
+                z = Math.sin(ang) * rad + noise;
+
+                // 复杂的色彩分布 (彩灯效果)
+                const rnd = Math.random();
+                s = isMobile? (Math.random()*8+4) : (Math.random()*5+2);
+                
+                if (rnd > 0.96) { // 红灯
+                    r=1; g=0.1; b=0.2; s*=2; 
+                } else if (rnd > 0.92) { // 蓝灯
+                    r=0.1; g=0.5; b=1; s*=2;
+                } else if (rnd > 0.88) { // 金灯
+                    r=1; g=0.8; b=0; s*=2;
+                } else { // 树叶 (深浅不一)
+                    const mix = Math.random();
+                    r = cGreen.r * mix * 0.8;
+                    g = cGreen.g * mix + 0.2;
+                    b = cGreen.b * mix * 0.4;
+                }
+            }
+            targets.tree[i3]=x; targets.tree[i3+1]=y; targets.tree[i3+2]=z;
+            
+            // 爆炸初始位 (球体扩散)
+            const exR = 1000 + Math.random() * 2000;
+            const exAng = Math.random() * Math.PI * 2;
+            const exPhi = Math.acos(2 * Math.random() - 1);
+            targets.explode[i3] = exR * Math.sin(exPhi) * Math.cos(exAng);
+            targets.explode[i3+1] = exR * Math.sin(exPhi) * Math.sin(exAng);
+            targets.explode[i3+2] = exR * Math.cos(exPhi);
+
+            positions[i3] = targets.explode[i3]; // 开局是炸开的
+            positions[i3+1] = targets.explode[i3+1];
+            positions[i3+2] = targets.explode[i3+2];
+            colors[i3] = r; colors[i3+1] = g; colors[i3+2] = b;
+            sizes[i] = s;
+        }
+        geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        geo.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
+
+        // --- 4. 旗舰级材质设置 ---
+        const mat = new THREE.PointsMaterial({
+            size: 1, // 基础倍率
+            map: createGlowTexture(), // 使用光晕贴图
+            vertexColors: true,
+            blending: THREE.AdditiveBlending, // 【核心】加法混合，发光效果的关键
+            depthWrite: false, // 粒子互不遮挡
+            transparent: true,
+            opacity: 0.95
+        });
+        const particles = new THREE.Points(geo, mat);
+        scene.add(particles);
+
+        // --- 5. 智能相册加载 ---
+        let loadIndex = 0;
+        function loadPhotos() {
+            if (loadIndex >= album.length) {
+                if(album.length===0) targets.photos.push(targets.tree);
+                // 加载完毕，淡出UI
+                setTimeout(() => {
+                    const ui = document.getElementById('ui-layer');
+                    ui.style.opacity = 0;
+                    setTimeout(()=>ui.style.display='none', 800);
+                    curTarget = targets.tree; // 开始聚合成树
+                }, 1000);
+                return;
+            }
+            const img = new Image(); img.src = album[loadIndex];
+            img.onload = () => {
+                const cvs = document.createElement('canvas'); const ctx = cvs.getContext('2d');
+                // 提高照片采样清晰度
+                const w = 220; const h = w * (img.height / img.width);
+                cvs.width = w; cvs.height = h;
+                ctx.drawImage(img, 0, 0, w, h);
+                const d = ctx.getImageData(0, 0, w, h).data;
+                
+                const arr = new Float32Array(particleCount * 3);
+                let k = 0;
+                for (let y=0; y<h; y++) {
+                    for (let x=0; x<w; x++) {
+                        if (k >= particleCount) break;
+                        const i = (y*w+x)*4;
+                        // 智能亮度筛选，保留细节
+                        if (d[i+3]>128 && (d[i]+d[i+1]+d[i+2])>50) {
+                            arr[k*3] = (x - w/2) * 5.5; 
+                            arr[k*3+1] = -(y - h/2) * 5.5; 
+                            arr[k*3+2] = (Math.random()-0.5)*20; // 稍微给点厚度
+                            k++;
+                        }
+                    }
+                }
+                // 背景星辰
+                while (k < particleCount) {
+                    arr[k*3] = (Math.random()-0.5)*5000;
+                    arr[k*3+1] = (Math.random()-0.5)*5000;
+                    arr[k*3+2] = -1000 - Math.random()*2000;
+                    k++;
+                }
+                targets.photos.push(arr);
+                loadIndex++;
+                document.getElementById('loading-text').innerText = `正在编织第 ${loadIndex} 段回忆...`;
+                loadPhotos();
+            }
+        }
+        loadPhotos();
+
+        // --- 6. 物理动画循环 ---
+        let curTarget = targets.explode; // 初始状态
+        let state = 'explode';
+        let pIndex = 0;
+
+        function loop() {
+            requestAnimationFrame(loop);
+            const p = geo.attributes.position.array;
+            
+            // 阻尼设置：不同的状态有不同的飞行速度
+            let damp = 0.05;
+            if (state === 'explode') damp = 0.15; // 爆炸要快
+            if (state === 'photo') damp = 0.12; // 变成照片要干脆
+
+            for (let i = 0; i < particleCount * 3; i++) {
+                if (curTarget[i] !== undefined) {
+                    // Lerp 插值算法
+                    p[i] += (curTarget[i] - p[i]) * damp;
+                }
+            }
+            geo.attributes.position.needsUpdate = true;
+
+            // 摄像机/粒子动态
+            const time = Date.now() * 0.001;
+            if (state === 'tree') {
+                particles.rotation.y += 0.003; // 树缓缓旋转
+                particles.rotation.x = Math.sin(time*0.5) * 0.05; // 呼吸感
+            } else if (state === 'photo') {
+                particles.rotation.y = Math.sin(time) * 0.08; // 照片悬浮
+                particles.rotation.x = Math.cos(time) * 0.08;
+            }
+            
+            renderer.render(scene, camera);
+        }
+        loop();
+
+        // --- 7. 交互系统 (MediaPipe + 触屏) ---
+        // 触屏备用方案
+        document.addEventListener('touchstart', (e) => {
+            if (state === 'tree') {
+                state = 'photo';
+                curTarget = targets.photos[pIndex % targets.photos.length];
+            } else {
+                if (state === 'photo') pIndex++;
+                state = 'tree';
+                curTarget = targets.tree;
+            }
+        }, {passive: false});
+
+        // 视觉识别
+        const vid = document.getElementById('input-video');
+        const hands = new Hands({locateFile: (f) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`});
+        hands.setOptions({maxNumHands: 1, modelComplexity: 0, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5});
+        
+        hands.onResults(res => {
+            if (res.multiHandLandmarks.length > 0) {
+                const l = res.multiHandLandmarks[0];
+                // 归一化距离计算
+                const pinch = Math.hypot(l[4].x-l[8].x, l[4].y-l[8].y);
+                const wrist = Math.hypot(l[8].x-l[0].x, l[8].y-l[0].y);
+
+                if (wrist < 0.16) { // 握拳
+                    if(state!=='explode') { state='explode'; curTarget=targets.explode; }
+                } else if (pinch < 0.06 || wrist > 0.4) { // 捏合 或 张开手
+                    if(state!=='photo') { 
+                        state='photo'; 
+                        curTarget=targets.photos[pIndex % targets.photos.length]; 
+                    }
+                }
+            } else {
+                // 没手 -> 回树
+                if (state!=='tree') {
+                    if(state==='photo') pIndex++;
+                    state='tree'; 
+                    curTarget=targets.tree;
+                }
+            }
+        });
+        
+        const cam = new Camera(vid, {
+            onFrame: async () => { await hands.send({image: vid}); },
+            width: 480, height: 640, facingMode: 'user'
+        });
+        cam.start();
+        
+        window.addEventListener('resize', () => {
+            const m = window.innerWidth < window.innerHeight;
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            camera.position.z = m ? 1500 : 900;
+            camera.position.y = m ? 50 : 0;
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
